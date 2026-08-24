@@ -1,133 +1,131 @@
 package pkg
 
 import (
-	_ "embed"
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"time"
+	"log"
 
 	"github.com/lxn/walk"
 	. "github.com/lxn/walk/declarative"
+	"github.com/sqweek/dialog"
 )
 
-var appBinary []byte
+type MyMainWindows struct {
+	*walk.MainWindow
 
-func Gui() {
-	var mw *walk.MainWindow
-	var statusLabel *walk.Label
-	var progressBar *walk.ProgressBar
-	var installBtn *walk.PushButton
+	zipPathEdit   *walk.LineEdit
+	destDirEdit   *walk.LineEdit
+	apiKeyDirEdit *walk.LineEdit
+	manifestRadio *walk.RadioButton
+	modlistRadio  *walk.RadioButton
+	progressBar   *walk.ProgressBar
+	logEdit       *walk.TextEdit
+	startButton   *walk.PushButton
+}
 
-	targetDir := filepath.Join(os.Getenv("LOCALAPPDATA"), "MyApp")
-	targetExe := filepath.Join(targetDir, "myapp.exe")
+func runGUI() {
+	mw := &MyMainWindows{}
 
-	MainWindow{
-		AssignTo: &mw,
-		Title:    "Установка MyApp",
-		MinSize:  Size{Width: 400, Height: 180},
-		Layout:   VBox{},
+	if err := (MainWindow{
+		AssignTo: &mw.MainWindow,
+		Title:    "Minecraft Mod Loader",
+		MinSize:  Size{650, 450},
+		Layout:   VBox{MarginsZero: true},
 		Children: []Widget{
-			Label{
-				AssignTo: &statusLabel,
-				Text:     "Press INSTALL to proceed.",
+			GroupBox{
+				Title:  "Modpack archive",
+				Layout: HBox{},
+				Children: []Widget{
+					LineEdit{
+						AssignTo: &mw.zipPathEdit,
+						Text:     "",
+					},
+					PushButton{
+						Text:      "Обзор...",
+						OnClicked: mw.selectZip,
+					},
+				},
+			},
+			GroupBox{
+				Title:  "Папка назначения",
+				Layout: HBox{},
+				Children: []Widget{
+					LineEdit{
+						AssignTo: &mw.destDirEdit,
+						Text:     "",
+					},
+					PushButton{
+						Text:      "Обзор...",
+						OnClicked: mw.selectDestDir,
+					},
+				},
+			},
+			GroupBox{
+				Title:  "API ключ CurseForge",
+				Layout: HBox{},
+				Children: []Widget{
+					LineEdit{
+						AssignTo:     &mw.ApiKeyEdit,
+						PasswordMode: true,
+						Text:         "",
+					},
+				},
+			},
+			GroupBox{
+				Title:  "Источник списка модов",
+				Layout: VBox{},
+				Children: []Widget{
+					RadioButton{
+						AssignTo: &mw.manifestRadio,
+						Text:     "manifest.json",
+						Checked:  true,
+					},
+					RadioButton{
+						AssignTo: &mw.modlistRadio,
+						Text:     "modlist.html",
+					},
+				},
+			},
+			PushButton{
+				AssignTo:  &mw.startButton,
+				Text:      "Начать загрузку",
+				OnClicked: mw.startDownload,
 			},
 			ProgressBar{
-				AssignTo: &progressBar,
+				AssignTo: &mw.progressBar,
 				MinValue: 0,
 				MaxValue: 100,
 			},
-			PushButton{
-				AssignTo: &installBtn,
-				Text:     "Install",
-				OnClicked: func() {
-					installBtn.SetEnabled(false)
-					go install(mw, statusLabel, progressBar, installBtn, targetDir, targetExe)
-				},
+			TextEdit{
+				AssignTo: &mw.logEdit,
+				ReadOnly: true,
 			},
 		},
-	}.Run()
+	}).Create(); err != nil {
+		log.Fatalf("failed to create window: %w", err)
+	}
+
+	mw.Run()
 }
 
-func install(
-	mw *walk.MainWindow,
-	status *walk.Label,
-	progress *walk.ProgressBar,
-	btn *walk.PushButton,
-	targetDir, targetExe string,
-) {
-	updateUI(mw, status, progress, "Creating directody...", 10)
-	if err := os.MkdirAll(targetDir, 0755); err != nil {
-		showError(mw, status, btn, fmt.Sprintf("Error: %v", err))
+func (mw *MyMainWindows) selectZip() {
+	dlg := new(walk.FileDialog)
+	dlg.Title = "Выберите ZIP-архив модпака"
+	dlg.Filter = "ZIP архив (*.zip)|*.zip"
+	if ok, err := dlg.ShowOpen(mw); err != nil {
+		mw.log("Ошибка: " + err.Error())
 		return
+	} else if !ok {
+		mw.zipPathEdit.SetText(dlg.FilePath)
 	}
-	time.Sleep(300 * time.Millisecond)
-
-	updateUI(mw, status, progress, "Copying...", 40)
-	if err := os.WriteFile(targetExe, appBinary, 0755); err != nil {
-		showError(mw, status, btn, fmt.Sprintf("Copying error: %v", err))
-		return
-	}
-	time.Sleep(300 * time.Millisecond)
-
-	updateUI(mw, status, progress, "Creating icon...", 70)
-	desktop := filepath.Join(os.Getenv("USERPROFILE"), "Desktop", "MyApp.lnk")
-	if err := createShortcut(targetExe, desktop); err != nil {
-		status.SetText("Warning: failed to create desktop shortcut")
-	}
-	time.Sleep(300 * time.Millisecond)
-
-	updateUI(mw, status, progress, "Write in registry...", 90)
-	if err := writeUninstallRegistry("MyApp", targetExe); err != nil {
-		status.SetText("Warning: failed to write uninstall registry")
-		return
-	}
-
-	updateUI(mw, status, progress, "Done!", 100)
-	btn.SetEnabled(true)
 }
 
-func updateUI(
-	mw *walk.MainWindow,
-	status *walk.Label,
-	progress *walk.ProgressBar,
-	text string,
-	value int,
-) {
-	mw.Synchronize(func() {
-		status.SetText(text)
-		progress.SetValue(value)
-	})
-}
-
-func showError(mw *walk.MainWindow, status *walk.Label, btn *walk.PushButton, msg string) {
-	mw.Synchronize(func() {
-		status.SetText(msg)
-		btn.SetEnabled(true)
-	})
-}
-
-func createShortcut(target, shortcutPath string) error {
-	ps := fmt.Sprintf(
-		`$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('%s'); $s.TergetPath = '%s'; $s.Save()`,
-		shortcutPath, target)
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", ps)
-	return cmd.Run()
-}
-
-func writeUninstallRegistry(appName, targetExe string) error {
-	key := `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall` + appName
-	cmds := [][]string{
-		{"reg", "add", key, "/v", "DisplayName", "/d", appName, "/f"},
-		{"reg", "add", key, "/v", "DisplayIcon", "/d", targetExe, "/f"},
-		{"reg", "add", key, "/v", "InstallLocation", "/d", filepath.Dir(targetExe), "/f"},
-		{"reg", "add", key, "/v", "UninstallString", "/d", targetExe + " --uninstall", "/f"},
-	}
-	for _, c := range cmds {
-		if err := exec.Command(c[0], c[1:]...).Run(); err != nil {
-			return err
+func (mw *MyMainWindows) selectDestDir() {
+	dir, err := dialog.Directory().Title("Выберите папку назначения").Browse()
+	if err != nil {
+		if err.Error() == "Cancelled" {
+			return
 		}
+		mw.log("Ошибка: " + err.Error())
+		return
 	}
-	return nil
+	mw.destDirEdit.SetText(dir)
 }

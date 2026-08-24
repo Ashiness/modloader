@@ -1,22 +1,40 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
-	"modloader/pkg"
+	"os"
+	"strings"
 )
 
 func main() {
-	pkg.Gui()
+	fmt.Println("curseforge modloader")
+	fmt.Println("")
 
-	targetFiles := []string{"manifest.json", "modlist.html"}
-
-	contents, err := pkg.Unzip("archive.zip", "./output/overrides", targetFiles)
-	if err != nil {
-		fmt.Println(err)
-		return
+	zipPath := readInput("Введите путь к zip архиву модпака: ")
+	if zipPath == "" {
+		fmt.Er
 	}
 
-	for path, data := range contents {
-		fmt.Printf("%s: %d\n", path, len(data))
+}
+
+func readInput(prompt string) string {
+	reader := bufio.NewReader(os.Stdin)
+	fmt.Print(prompt)
+	text, _ := reader.ReadString('\n')
+	return strings.TrimSpace(text)
+}
+
+func confirm(prompt string) bool {
+	for {
+		answer := strings.ToLower(readInput(prompt))
+		switch answer {
+		case "y", "yes", "д", "да":
+			return true
+		case "n", "no", "н", "нет":
+			return false
+		default:
+			fmt.Println("Please type yes or no and then press enter:")
+		}
 	}
 }
