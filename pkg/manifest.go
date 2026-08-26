@@ -2,7 +2,6 @@ package pkg
 
 import (
 	"encoding/json"
-	"os"
 )
 
 type Manifest struct {
@@ -27,30 +26,23 @@ type Manifest struct {
 }
 
 type Mod struct {
-	ProjectID int  `json:"projectID"`
-	FileID    int  `json:"fileID"`
-	Required  bool `json:"required"`
+	ProjectID int `json:"projectID"`
+	FileID    int `json:"fileID"`
 }
 
-func ParseManifest(path string) (*Manifest, []Mod, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-
+func ParseManifestData(data []byte) ([]Mod, error) {
 	var m Manifest
-	if err = json.Unmarshal(data, &m); err != nil {
-		return nil, nil, err
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
 	}
-
 	mods := make([]Mod, 0, len(m.Files))
 	for _, f := range m.Files {
-		mods = append(mods, Mod{
-			ProjectID: f.ProjectID,
-			FileID:    f.FileID,
-			Required:  f.Required,
-		})
+		if f.Required {
+			mods = append(mods, Mod{
+				ProjectID: f.ProjectID,
+				FileID:    f.FileID,
+			})
+		}
 	}
-
-	return &m, mods, nil
+	return mods, nil
 }

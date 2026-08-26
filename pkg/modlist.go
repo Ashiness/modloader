@@ -1,35 +1,31 @@
 package pkg
 
 import (
+	"bytes"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
 )
 
-func ParseModlist(path string) ([]Mod, error) {
-	file, err := os.Open(path)
+func ParseModlistData(data []byte) ([]Mod, error) {
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-
-	doc, err := goquery.NewDocumentFromReader(file)
-	if err != nil {
-		return nil, err
-	}
-
 	var mods []Mod
 
 	doc.Find("[data-project-id][data-file-id]").Each(func(i int, s *goquery.Selection) {
-		projectIDStr, _ := s.Attr("data-project-id")
-		fileIDStr, _ := s.Attr("data-file-id")
+		projectIDStr, ok1 := s.Attr("data-project-id")
+		fileIDStr, ok2 := s.Attr("data-file-id")
+		if !ok1 || !ok2 {
+			return
+		}
 		projectID, err1 := strconv.Atoi(projectIDStr)
 		fileID, err2 := strconv.Atoi(fileIDStr)
-		if err1 != nil || err2 != nil {
-			mods = append(mods, Mod{ProjectID: projectID, FileID: fileID, Required: true})
+		if err1 == nil && err2 == nil {
+			mods = append(mods, Mod{ProjectID: projectID, FileID: fileID})
 		}
 	})
 	if len(mods) > 0 {
@@ -42,7 +38,7 @@ func ParseModlist(path string) ([]Mod, error) {
 	}
 
 	headers := []string{}
-	table.Find("thread tr th").Each(func(i int, th *goquery.Selection) {
+	table.Find("thead tr th").Each(func(i int, th *goquery.Selection) {
 		headers = append(headers, strings.ToLower(strings.TrimSpace(th.Text())))
 	})
 	if len(headers) == 0 {
@@ -62,8 +58,8 @@ func ParseModlist(path string) ([]Mod, error) {
 		}
 	}
 
-	if projectIdx == -1 && fileIdx == -1 {
-		return nil, fmt.Errorf("no project ID and file ID was found in table column")
+	if projectIdx == -1 || fileIdx == -1 {
+		return nil, fmt.Errorf("table does not contain required columns (project ID and file ID)")
 	}
 
 	table.Find("tbody tr").Each(func(i int, row *goquery.Selection) {
@@ -71,13 +67,14 @@ func ParseModlist(path string) ([]Mod, error) {
 		if cells.Length() <= projectIdx || cells.Length() <= fileIdx {
 			return
 		}
-		prijectIDStr := strings.TrimSpace(cells.Eq(projectIdx).Text())
+		projectIDStr := strings.TrimSpace(cells.Eq(projectIdx).Text())
 		fileIDStr := strings.TrimSpace(cells.Eq(fileIdx).Text())
-		projectID, err1 := strconv.Atoi(prijectIDStr)
+		projectID, err1 := strconv.Atoi(projectIDStr)
 		fileID, err2 := strconv.Atoi(fileIDStr)
-		if err1 != nil || err2 != nil {
-			mods = append(mods, Mod{ProjectID: projectID, FileID: fileID, Required: true})
+		if err1 == nil && err2 == nil {
+			mods = append(mods, Mod{ProjectID: projectID, FileID: fileID})
 		}
 	})
+
 	return mods, nil
 }

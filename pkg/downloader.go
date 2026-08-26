@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -22,20 +23,19 @@ type CurseForgeResponse struct {
 	} `json:"data"`
 }
 
-func getDownloadURL(projectID, FileID int, apiKey string) (downloadURL, fileName string, err error) {
-	ctx := context.Background()
+func getDownloadURL(ctx context.Context, projectID, fileID int, apiKey string, client *http.Client) (downloadURL, fileName string, err error) {
 	if err = apiLimiter.Wait(ctx); err != nil {
 		return "", "", err
 	}
 
-	url := fmt.Sprintf("https://api.curseforge.com/v1/mods/%d/files/%d/download-url", projectID, FileID)
-	req, err := http.NewRequest("GET", url, nil)
+	url := fmt.Sprintf("https://api.curseforge.com/v1/mods/%d/files/%d/download-url", projectID, fileID)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return "", "", err
 	}
 	req.Header.Add("x-api-key", apiKey)
 
-	client := &http.Client{Timeout: time.Second * 30}
+	client = &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", "", err
@@ -44,7 +44,7 @@ func getDownloadURL(projectID, FileID int, apiKey string) (downloadURL, fileName
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return "", "", fmt.Errorf("aoi error: %s, body: %s", resp.Status, string(body))
+		return "", "", fmt.Errorf("api error: %s, body: %s", resp.Status, string(body))
 	}
 
 	var cfResp CurseForgeResponse
@@ -57,8 +57,8 @@ func getDownloadURL(projectID, FileID int, apiKey string) (downloadURL, fileName
 	return cfResp.Data.DownloadURL, cfResp.Data.FileName, nil
 }
 
-func downloadFile(url, destDir, fileName string) error {
-	if err := os.MkdirAll(destDir, os.ModePerm); err != nil {
+func downloadFile(url, destDir, fileName string, client *http.Client) error {
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return err
 	}
 
@@ -71,41 +71,60 @@ func downloadFile(url, destDir, fileName string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() {
+		if closeErr := out.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
 
-	client := &http.Client{Timeout: time.Minute * 5}
+	client = &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(url)
 	if err != nil {
+		os.Remove(destPath)
 		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		os.Remove(destPath)
 		return fmt.Errorf("download error: %s", resp.Status)
 	}
 
 	_, err = io.Copy(out, resp.Body)
-	return err
+	if err != nil {
+		os.Remove(destPath)
+		return err
+	}
+	return nil
 }
 
-func DownloadMods(mods []Mod, modsDir, apiKey string, progressCallback func(current, total int)) error {
+func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string, progressCallback func(current, total int), logCallback func(msg string)) error {
+
+	if logCallback == nil {
+		logCallback = func(string) {}
+	}
+
+	httpClient := &http.Client{Timeout: 5 * time.Minute}
+
 	total := len(mods)
 	for i, mod := range mods {
 		if progressCallback != nil {
 			progressCallback(i+1, total)
 		}
 
-		downloadURL, fileName, err := getDownloadURL(mod.ProjectID, mod.FileID, apiKey)
+		logCallback(fmt.Sprintf("Получение ссылки для мода ProjectID=%d, FileID=%d", mod.ProjectID, mod.FileID))
+		downloadURL, fileName, err := getDownloadURL(ctx, mod.ProjectID, mod.FileID, apiKey, httpClient)
 		if err != nil {
-			return fmt.Errorf("failed to get project %d url, file %d: %w", mod.ProjectID, mod.FileID, err)
+			return fmt.Errorf("failed to get download URL for project %d, file %d: %w", mod.ProjectID, mod.FileID, err)
 		}
 
-		if filepath.Ext(fileName) == "" {
+		if ext := strings.ToLower(filepath.Ext(fileName)); ext != ".jar" {
 			fileName += ".jar"
 		}
 
-		if err = downloadFile(downloadURL, modsDir, fileName); err != nil {
-			return fmt.Errorf("download error %s: %s", fileName, err)
+		logCallback(fmt.Sprintf("Скачивание %s", fileName))
+		if err = downloadFile(downloadURL, modsDir, fileName, httpClient); err != nil {
+			return fmt.Errorf("download error %s: %w", fileName, err)
 		}
 	}
 	return nil
