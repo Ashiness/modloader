@@ -176,7 +176,7 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 
 			manualURL := ""
 			if modInfo.Data.Slug != "" {
-				manualURL = fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods/%s/files/%d", modInfo.Data.Slug, mod.FileID)
+				manualURL = fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods/%s/download/%d", modInfo.Data.Slug, mod.FileID)
 			} else {
 				manualURL = fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods?projectID=%d", mod.ProjectID)
 			}
