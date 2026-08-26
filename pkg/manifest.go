@@ -9,11 +9,11 @@ type Manifest struct {
 		Version    string `json:"version"`
 		ModLoaders []struct {
 			ID      string `json:"id"`
-			Primary string `json:"primary"`
+			Primary bool   `json:"primary"`
 		} `json:"modLoaders"`
 	} `json:"minecraft"`
 	ManifestType    string `json:"manifestType"`
-	ManifestVersion string `json:"manifestVersion"`
+	ManifestVersion int    `json:"manifestVersion"`
 	Name            string `json:"name"`
 	Version         string `json:"version"`
 	Author          string `json:"author"`
