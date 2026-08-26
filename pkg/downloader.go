@@ -36,7 +36,6 @@ type ModInfoResponse struct {
 }
 
 // getDownloadURL получает прямую ссылку на скачивание файла через CurseForge API.
-// Возвращает URL и имя файла.
 func getDownloadURL(ctx context.Context, projectID, fileID int, apiKey string, client *http.Client) (string, string, error) {
 	if err := apiLimiter.Wait(ctx); err != nil {
 		return "", "", err
@@ -136,9 +135,8 @@ func downloadFile(url, destDir, fileName string, client *http.Client) error {
 }
 
 // DownloadMods скачивает все переданные моды, проверяя разрешение на скачивание через API.
-// Если скачивание запрещено автором, мод добавляется в список для ручного скачивания
-// и формируется ссылка на страницу мода.
-// В конце создаёт отчёт failed_mods.txt с ошибками и ручными ссылками.
+// Если скачивание запрещено автором, мод добавляется в список для ручного скачивания.
+// В конце создаёт отчёт failed_mods.html с кликабельными ссылками.
 func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 	progressCallback func(current, total int),
 	logCallback func(msg string)) error {
@@ -223,31 +221,47 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 		}
 	}
 
-	// Сохранение отчёта
+	// Сохранение отчёта в формате HTML
 	if len(failedMods) > 0 || len(manualMods) > 0 {
 		var builder strings.Builder
-		builder.WriteString("Не удалось скачать автоматически:\n")
-		builder.WriteString("================================\n\n")
-		for _, fm := range failedMods {
-			builder.WriteString(fmt.Sprintf("ProjectID: %d, FileID: %d\n", fm.ProjectID, fm.FileID))
-			if fm.DownloadURL != "" {
-				builder.WriteString(fmt.Sprintf("URL: %s\n", fm.DownloadURL))
+		builder.WriteString("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"UTF-8\">\n<title>Отчёт о скачивании модов</title>\n<style>\nbody { font-family: Arial, sans-serif; margin: 20px; }\nh1 { color: #333; }\nh2 { color: #555; }\ntable { border-collapse: collapse; width: 100%; margin-bottom: 20px; }\nth, td { border: 1px solid #ddd; padding: 8px; text-align: left; }\nth { background-color: #f2f2f2; }\na { color: #0066cc; text-decoration: none; }\na:hover { text-decoration: underline; }\n</style>\n</head>\n<body>\n")
+
+		builder.WriteString("<h1>Отчёт о скачивании модов</h1>\n")
+
+		if len(failedMods) > 0 {
+			builder.WriteString("<h2>Не удалось скачать автоматически</h2>\n")
+			builder.WriteString("<table>\n<tr><th>ProjectID</th><th>FileID</th><th>URL</th><th>Ошибка</th></tr>\n")
+			for _, fm := range failedMods {
+				builder.WriteString(fmt.Sprintf("<tr><td>%d</td><td>%d</td>", fm.ProjectID, fm.FileID))
+				if fm.DownloadURL != "" {
+					builder.WriteString(fmt.Sprintf("<td><a href=\"%s\">%s</a></td>", fm.DownloadURL, fm.DownloadURL))
+				} else {
+					builder.WriteString("<td></td>")
+				}
+				builder.WriteString(fmt.Sprintf("<td>%s</td></tr>\n", fm.Error))
 			}
-			builder.WriteString(fmt.Sprintf("Ошибка: %s\n\n", fm.Error))
+			builder.WriteString("</table>\n")
 		}
 
 		if len(manualMods) > 0 {
-			builder.WriteString("\nМоды, которые нужно скачать вручную:\n")
-			builder.WriteString("====================================\n\n")
+			builder.WriteString("<h2>Моды, которые нужно скачать вручную</h2>\n")
+			builder.WriteString("<table>\n<tr><th>ProjectID</th><th>FileID</th><th>Страница для скачивания</th><th>Причина</th></tr>\n")
 			for _, fm := range manualMods {
-				builder.WriteString(fmt.Sprintf("ProjectID: %d, FileID: %d\n", fm.ProjectID, fm.FileID))
-				builder.WriteString(fmt.Sprintf("Страница для скачивания: %s\n", fm.DownloadURL))
-				builder.WriteString(fmt.Sprintf("Причина: %s\n\n", fm.Error))
+				builder.WriteString(fmt.Sprintf("<tr><td>%d</td><td>%d</td>", fm.ProjectID, fm.FileID))
+				if fm.DownloadURL != "" {
+					builder.WriteString(fmt.Sprintf("<td><a href=\"%s\">%s</a></td>", fm.DownloadURL, fm.DownloadURL))
+				} else {
+					builder.WriteString("<td></td>")
+				}
+				builder.WriteString(fmt.Sprintf("<td>%s</td></tr>\n", fm.Error))
 			}
+			builder.WriteString("</table>\n")
 		}
 
+		builder.WriteString("</body>\n</html>")
+
 		// Сохраняем файл рядом с main.go (текущая директория)
-		reportPath := "failed_mods.txt"
+		reportPath := "failed_mods.html"
 		if err := os.WriteFile(reportPath, []byte(builder.String()), 0644); err != nil {
 			logCallback(fmt.Sprintf("Не удалось записать файл %s: %v", reportPath, err))
 		} else {
