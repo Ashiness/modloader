@@ -209,7 +209,7 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 		}
 
 		logCallback(fmt.Sprintf("Скачивание %s", fileName))
-		if err := downloadFile(downloadURL, modsDir, fileName, httpClient); err != nil {
+		if err = downloadFile(downloadURL, modsDir, fileName, httpClient); err != nil {
 			logCallback(fmt.Sprintf("Ошибка скачивания %s: %v", fileName, err))
 			failedMods = append(failedMods, FailedMod{
 				ProjectID:   mod.ProjectID,

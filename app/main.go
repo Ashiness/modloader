@@ -170,5 +170,13 @@ func processModpack(ctx context.Context, archivePath, overridesDir, apiKey strin
 	if err = pkg.DownloadMods(ctx, mods, apiKey, modsDir, progressCallback, logCallback); err != nil {
 		return fmt.Errorf("failed to download mods: %w", err)
 	}
+
+	const reportPath = "failed_mods.html"
+	if _, statErr := os.Stat(reportPath); statErr == nil {
+		logCallback("Обнаружен отчёт о неудачных загрузках, запускаю дополнительное скачивание через браузер...")
+		if err = pkg.DownloadRemainingModsWithPlaywright(reportPath, modsDir, logCallback); err != nil {
+			logCallback(fmt.Sprintf("Ошибка при дополнительном скачивании: %v", err))
+		}
+	}
 	return nil
 }
