@@ -208,6 +208,13 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 			fileName += ".jar"
 		}
 
+		// Проверяем, существует ли уже такой файл в целевой директории
+		destPath := filepath.Join(modsDir, fileName)
+		if _, statErr := os.Stat(destPath); statErr == nil {
+			logCallback(fmt.Sprintf("Файл %s уже существует, пропускаем", fileName))
+			continue
+		}
+
 		logCallback(fmt.Sprintf("Скачивание %s", fileName))
 		if err = downloadFile(downloadURL, modsDir, fileName, httpClient); err != nil {
 			logCallback(fmt.Sprintf("Ошибка скачивания %s: %v", fileName, err))

@@ -105,6 +105,11 @@ func main() {
 		fmt.Printf("Saved config to %s\n", configPath)
 	}
 
+	if err = pkg.EnsurePlaywrightInstalled(nil); err != nil {
+		fmt.Printf("Ошибка установки Playwright: %v\n", err)
+		os.Exit(1)
+	}
+
 	if err = processModpack(ctx, cfg.ArchivePath, cfg.OverridesDir, cfg.ApiKey); err != nil {
 		fmt.Printf("Error: %v\n", err)
 		os.Exit(1)
