@@ -174,12 +174,8 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 		if !modInfo.Data.AllowModDistribution {
 			logCallback(fmt.Sprintf("Скачивание запрещено автором для ProjectID=%d", mod.ProjectID))
 
-			manualURL := ""
-			if modInfo.Data.Slug != "" {
-				manualURL = fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods/%s/download/%d", modInfo.Data.Slug, mod.FileID)
-			} else {
-				manualURL = fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods?projectID=%d", mod.ProjectID)
-			}
+			// Прямая ссылка на скачивание через API
+			manualURL := fmt.Sprintf("https://www.curseforge.com/api/v1/mods/%d/files/%d/download", mod.ProjectID, mod.FileID)
 
 			manualMods = append(manualMods, FailedMod{
 				ProjectID:   mod.ProjectID,
@@ -202,6 +198,19 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 			})
 			continue
 		}
+		//дополнение
+		/*
+			if err != nil {
+			    logCallback(fmt.Sprintf("Ошибка получения ссылки: %v", err))
+			    failedMods = append(failedMods, FailedMod{
+			        ProjectID:   mod.ProjectID,
+			        FileID:      mod.FileID,
+			        DownloadURL: fmt.Sprintf("https://www.curseforge.com/api/v1/mods/%d/files/%d/download", mod.ProjectID, mod.FileID),
+			        Error:       err.Error(),
+			    })
+			    continue
+			}
+		*/
 
 		// Добавляем расширение .jar, если его нет
 		if ext := strings.ToLower(filepath.Ext(fileName)); ext != ".jar" {
