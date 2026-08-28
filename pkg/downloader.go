@@ -23,7 +23,7 @@ type CurseForgeResponse struct {
 type FailedMod struct {
 	ProjectID   int
 	FileID      int
-	DownloadURL string // может быть пустым, если не удалось получить ссылку
+	DownloadURL string
 	Error       string
 }
 
@@ -70,7 +70,6 @@ func getDownloadURL(ctx context.Context, projectID, fileID int, apiKey string, c
 		return "", "", err
 	}
 
-	// Обработка случая, когда data – строка
 	var dataStr string
 	if err = json.Unmarshal(cfResp.Data, &dataStr); err == nil && dataStr != "" {
 		if strings.HasPrefix(dataStr, "http://") || strings.HasPrefix(dataStr, "https://") {
@@ -79,7 +78,6 @@ func getDownloadURL(ctx context.Context, projectID, fileID int, apiKey string, c
 		return "", "", fmt.Errorf("curseforge api error: %s", dataStr)
 	}
 
-	// Обработка, когда data – объект
 	var data struct {
 		DownloadURL string `json:"downloadUrl"`
 		FileName    string `json:"fileName"`
@@ -174,9 +172,7 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 		if !modInfo.Data.AllowModDistribution {
 			logCallback(fmt.Sprintf("Скачивание запрещено автором для ProjectID=%d", mod.ProjectID))
 
-			// Прямая ссылка на скачивание через API
 			manualURL := fmt.Sprintf("https://www.curseforge.com/api/v1/mods/%d/files/%d/download", mod.ProjectID, mod.FileID)
-
 			manualMods = append(manualMods, FailedMod{
 				ProjectID:   mod.ProjectID,
 				FileID:      mod.FileID,
@@ -192,25 +188,13 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 		if err != nil {
 			logCallback(fmt.Sprintf("Ошибка получения ссылки: %v", err))
 			failedMods = append(failedMods, FailedMod{
-				ProjectID: mod.ProjectID,
-				FileID:    mod.FileID,
-				Error:     err.Error(),
+				ProjectID:   mod.ProjectID,
+				FileID:      mod.FileID,
+				DownloadURL: fmt.Sprintf("https://www.curseforge.com/api/v1/mods/%d/files/%d/download", mod.ProjectID, mod.FileID),
+				Error:       err.Error(),
 			})
 			continue
 		}
-		//дополнение
-		/*
-			if err != nil {
-			    logCallback(fmt.Sprintf("Ошибка получения ссылки: %v", err))
-			    failedMods = append(failedMods, FailedMod{
-			        ProjectID:   mod.ProjectID,
-			        FileID:      mod.FileID,
-			        DownloadURL: fmt.Sprintf("https://www.curseforge.com/api/v1/mods/%d/files/%d/download", mod.ProjectID, mod.FileID),
-			        Error:       err.Error(),
-			    })
-			    continue
-			}
-		*/
 
 		// Добавляем расширение .jar, если его нет
 		if ext := strings.ToLower(filepath.Ext(fileName)); ext != ".jar" {
@@ -276,7 +260,6 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 
 		builder.WriteString("</body>\n</html>")
 
-		// Сохраняем файл рядом с main.go (текущая директория)
 		reportPath := "failed_mods.html"
 		if err := os.WriteFile(reportPath, []byte(builder.String()), 0644); err != nil {
 			logCallback(fmt.Sprintf("Не удалось записать файл %s: %v", reportPath, err))

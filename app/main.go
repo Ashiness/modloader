@@ -16,10 +16,12 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
 	const defaultConfigPath = "config.json"
 	configPath := defaultConfigPath
 	reader := bufio.NewReader(os.Stdin)
 
+	// Загрузка конфигурации
 	cfg, err := config.LoadConfig(configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -33,13 +35,13 @@ func main() {
 					break
 				}
 				cfg, err = config.LoadConfig(input)
-				if err != nil {
+				if err == nil { // исправлено: было != nil
 					configPath = input
 					fmt.Printf("Config loaded from %s\n", configPath)
 					break
 				}
 				fmt.Printf("Error loading config from %s: %v\n", input, err)
-				fmt.Println("please try again or press Enter to enter manually.")
+				fmt.Println("Please try again or press Enter to enter manually.")
 			}
 		} else {
 			fmt.Printf("Error loading config: %v\n", err)
@@ -51,6 +53,7 @@ func main() {
 		cfg = &config.Config{}
 	}
 
+	// Ввод или подтверждение параметров
 	if cfg.ArchivePath != "" {
 		fmt.Printf("Path to modpack archive [%s]: ", cfg.ArchivePath)
 	} else {
@@ -105,11 +108,7 @@ func main() {
 		fmt.Printf("Saved config to %s\n", configPath)
 	}
 
-	if err = pkg.EnsurePlaywrightInstalled(nil); err != nil {
-		fmt.Printf("Ошибка установки Playwright: %v\n", err)
-		os.Exit(1)
-	}
-
+	// Запуск основной обработки
 	if err = processModpack(ctx, cfg.ArchivePath, cfg.OverridesDir, cfg.ApiKey); err != nil {
 		fmt.Printf("Error: %v\n", err)
 		os.Exit(1)
@@ -169,19 +168,12 @@ func processModpack(ctx context.Context, archivePath, overridesDir, apiKey strin
 		fmt.Println(msg)
 	}
 	progressCallback := func(current, total int) {
-		fmt.Printf("downloading %d/%d mods...\n", current, total)
+		fmt.Printf("Downloading %d/%d mods...\n", current, total)
 	}
 
 	if err = pkg.DownloadMods(ctx, mods, apiKey, modsDir, progressCallback, logCallback); err != nil {
 		return fmt.Errorf("failed to download mods: %w", err)
 	}
 
-	const reportPath = "failed_mods.html"
-	if _, statErr := os.Stat(reportPath); statErr == nil {
-		logCallback("Обнаружен отчёт о неудачных загрузках, запускаю дополнительное скачивание через браузер...")
-		if err = pkg.DownloadRemainingModsWithPlaywright(reportPath, modsDir, logCallback); err != nil {
-			logCallback(fmt.Sprintf("Ошибка при дополнительном скачивании: %v", err))
-		}
-	}
 	return nil
 }
