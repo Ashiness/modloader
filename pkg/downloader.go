@@ -23,7 +23,7 @@ type CurseForgeResponse struct {
 type FailedMod struct {
 	ProjectID   int
 	FileID      int
-	DownloadURL string // может быть пустым, если не удалось получить ссылку
+	DownloadURL string
 	Error       string
 }
 
@@ -32,6 +32,12 @@ type ModInfoResponse struct {
 		ID                   int    `json:"id"`
 		Slug                 string `json:"slug"`
 		AllowModDistribution bool   `json:"allowModDistribution"`
+		ClassID              int    `json:"classId"`
+		Categories           []struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+			Slug string `json:"slug"`
+		} `json:"categories"`
 	} `json:"data"`
 }
 
@@ -70,7 +76,6 @@ func getDownloadURL(ctx context.Context, projectID, fileID int, apiKey string, c
 		return "", "", err
 	}
 
-	// Обработка случая, когда data – строка
 	var dataStr string
 	if err = json.Unmarshal(cfResp.Data, &dataStr); err == nil && dataStr != "" {
 		if strings.HasPrefix(dataStr, "http://") || strings.HasPrefix(dataStr, "https://") {
@@ -79,7 +84,6 @@ func getDownloadURL(ctx context.Context, projectID, fileID int, apiKey string, c
 		return "", "", fmt.Errorf("curseforge api error: %s", dataStr)
 	}
 
-	// Обработка, когда data – объект
 	var data struct {
 		DownloadURL string `json:"downloadUrl"`
 		FileName    string `json:"fileName"`
@@ -174,13 +178,7 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 		if !modInfo.Data.AllowModDistribution {
 			logCallback(fmt.Sprintf("Скачивание запрещено автором для ProjectID=%d", mod.ProjectID))
 
-			manualURL := ""
-			if modInfo.Data.Slug != "" {
-				manualURL = fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods/%s/download/%d", modInfo.Data.Slug, mod.FileID)
-			} else {
-				manualURL = fmt.Sprintf("https://www.curseforge.com/minecraft/mc-mods?projectID=%d", mod.ProjectID)
-			}
-
+			manualURL := fmt.Sprintf("https://www.curseforge.com/api/v1/mods/%d/files/%d/download", mod.ProjectID, mod.FileID)
 			manualMods = append(manualMods, FailedMod{
 				ProjectID:   mod.ProjectID,
 				FileID:      mod.FileID,
@@ -196,27 +194,39 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 		if err != nil {
 			logCallback(fmt.Sprintf("Ошибка получения ссылки: %v", err))
 			failedMods = append(failedMods, FailedMod{
-				ProjectID: mod.ProjectID,
-				FileID:    mod.FileID,
-				Error:     err.Error(),
+				ProjectID:   mod.ProjectID,
+				FileID:      mod.FileID,
+				DownloadURL: fmt.Sprintf("https://www.curseforge.com/api/v1/mods/%d/files/%d/download", mod.ProjectID, mod.FileID),
+				Error:       err.Error(),
 			})
 			continue
 		}
 
-		// Добавляем расширение .jar, если его нет
-		if ext := strings.ToLower(filepath.Ext(fileName)); ext != ".jar" {
-			fileName += ".jar"
+		// Определяем целевую директорию на основе типа мода
+		destDir := modsDir
+		switch {
+		case isShaderPack(modInfo):
+			destDir = filepath.Join(filepath.Dir(modsDir), "shaderpacks")
+		case isResourcePack(modInfo):
+			destDir = filepath.Join(filepath.Dir(modsDir), "resourcepacks")
+		default:
+			ext := strings.ToLower(filepath.Ext(fileName))
+			if ext == ".zip" {
+				destDir = filepath.Join(filepath.Dir(modsDir), "resourcepacks")
+			} else if ext == "" {
+				fileName += ".jar"
+			}
 		}
 
 		// Проверяем, существует ли уже такой файл в целевой директории
-		destPath := filepath.Join(modsDir, fileName)
+		destPath := filepath.Join(destDir, fileName)
 		if _, statErr := os.Stat(destPath); statErr == nil {
 			logCallback(fmt.Sprintf("Файл %s уже существует, пропускаем", fileName))
 			continue
 		}
 
-		logCallback(fmt.Sprintf("Скачивание %s", fileName))
-		if err = downloadFile(downloadURL, modsDir, fileName, httpClient); err != nil {
+		logCallback(fmt.Sprintf("Скачивание %s в %s", fileName, destDir))
+		if err = downloadFile(downloadURL, destDir, fileName, httpClient); err != nil {
 			logCallback(fmt.Sprintf("Ошибка скачивания %s: %v", fileName, err))
 			failedMods = append(failedMods, FailedMod{
 				ProjectID:   mod.ProjectID,
@@ -267,7 +277,6 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 
 		builder.WriteString("</body>\n</html>")
 
-		// Сохраняем файл рядом с main.go (текущая директория)
 		reportPath := "failed_mods.html"
 		if err := os.WriteFile(reportPath, []byte(builder.String()), 0644); err != nil {
 			logCallback(fmt.Sprintf("Не удалось записать файл %s: %v", reportPath, err))
@@ -304,4 +313,34 @@ func getModInfo(ctx context.Context, projectID int, apiKey string, client *http.
 		return nil, err
 	}
 	return &modInfo, nil
+}
+
+func isShaderPack(mod *ModInfoResponse) bool {
+	if mod.Data.ClassID == 6552 || mod.Data.ClassID == 14 {
+		return true
+	}
+	for _, cat := range mod.Data.Categories {
+		slug := strings.ToLower(cat.Slug)
+		name := strings.ToLower(cat.Name)
+		if slug == "shaders" || slug == "shader-packs" || slug == "shaderpacks" ||
+			name == "shaders" || name == "shader packs" || name == "shaderpacks" {
+			return true
+		}
+	}
+	return false
+}
+
+func isResourcePack(mod *ModInfoResponse) bool {
+	if mod.Data.ClassID == 12 {
+		return true
+	}
+	for _, cat := range mod.Data.Categories {
+		slug := strings.ToLower(cat.Slug)
+		name := strings.ToLower(cat.Name)
+		if slug == "resource-packs" || slug == "resourcepacks" ||
+			name == "resource packs" || name == "resourcepacks" {
+			return true
+		}
+	}
+	return false
 }
