@@ -32,6 +32,12 @@ type ModInfoResponse struct {
 		ID                   int    `json:"id"`
 		Slug                 string `json:"slug"`
 		AllowModDistribution bool   `json:"allowModDistribution"`
+		ClassID              int    `json:"classId"`
+		Categories           []struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+			Slug string `json:"slug"`
+		} `json:"categories"`
 	} `json:"data"`
 }
 
@@ -196,20 +202,31 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 			continue
 		}
 
-		// Добавляем расширение .jar, если его нет
-		if ext := strings.ToLower(filepath.Ext(fileName)); ext != ".jar" {
-			fileName += ".jar"
+		// Определяем целевую директорию на основе типа мода
+		destDir := modsDir
+		switch {
+		case isShaderPack(modInfo):
+			destDir = filepath.Join(filepath.Dir(modsDir), "shaderpacks")
+		case isResourcePack(modInfo):
+			destDir = filepath.Join(filepath.Dir(modsDir), "resourcepacks")
+		default:
+			ext := strings.ToLower(filepath.Ext(fileName))
+			if ext == ".zip" {
+				destDir = filepath.Join(filepath.Dir(modsDir), "resourcepacks")
+			} else if ext == "" {
+				fileName += ".jar"
+			}
 		}
 
 		// Проверяем, существует ли уже такой файл в целевой директории
-		destPath := filepath.Join(modsDir, fileName)
+		destPath := filepath.Join(destDir, fileName)
 		if _, statErr := os.Stat(destPath); statErr == nil {
 			logCallback(fmt.Sprintf("Файл %s уже существует, пропускаем", fileName))
 			continue
 		}
 
-		logCallback(fmt.Sprintf("Скачивание %s", fileName))
-		if err = downloadFile(downloadURL, modsDir, fileName, httpClient); err != nil {
+		logCallback(fmt.Sprintf("Скачивание %s в %s", fileName, destDir))
+		if err = downloadFile(downloadURL, destDir, fileName, httpClient); err != nil {
 			logCallback(fmt.Sprintf("Ошибка скачивания %s: %v", fileName, err))
 			failedMods = append(failedMods, FailedMod{
 				ProjectID:   mod.ProjectID,
@@ -296,4 +313,34 @@ func getModInfo(ctx context.Context, projectID int, apiKey string, client *http.
 		return nil, err
 	}
 	return &modInfo, nil
+}
+
+func isShaderPack(mod *ModInfoResponse) bool {
+	if mod.Data.ClassID == 6552 || mod.Data.ClassID == 14 {
+		return true
+	}
+	for _, cat := range mod.Data.Categories {
+		slug := strings.ToLower(cat.Slug)
+		name := strings.ToLower(cat.Name)
+		if slug == "shaders" || slug == "shader-packs" || slug == "shaderpacks" ||
+			name == "shaders" || name == "shader packs" || name == "shaderpacks" {
+			return true
+		}
+	}
+	return false
+}
+
+func isResourcePack(mod *ModInfoResponse) bool {
+	if mod.Data.ClassID == 12 {
+		return true
+	}
+	for _, cat := range mod.Data.Categories {
+		slug := strings.ToLower(cat.Slug)
+		name := strings.ToLower(cat.Name)
+		if slug == "resource-packs" || slug == "resourcepacks" ||
+			name == "resource packs" || name == "resourcepacks" {
+			return true
+		}
+	}
+	return false
 }
