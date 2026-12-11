@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"modloader/config"
 	"modloader/pkg"
+	"modloader/pkg/cache"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,6 +15,9 @@ import (
 )
 
 func main() {
+	//что бы IDE Не ругалась
+	c := cache.NewLRUCache(128)
+	_ = c
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
