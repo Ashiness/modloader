@@ -14,10 +14,13 @@ import (
 	"syscall"
 )
 
+const cacheSize = 4096
+
 func main() {
-	//что бы IDE Не ругалась
-	c := cache.NewLRUCache(128)
-	_ = c
+	os.Exit(run())
+}
+
+func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -39,7 +42,7 @@ func main() {
 					break
 				}
 				cfg, err = config.LoadConfig(input)
-				if err == nil { // исправлено: было != nil
+				if err == nil {
 					configPath = input
 					fmt.Printf("Config loaded from %s\n", configPath)
 					break
@@ -49,7 +52,7 @@ func main() {
 			}
 		} else {
 			fmt.Printf("Error loading config: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 	}
 
@@ -57,7 +60,6 @@ func main() {
 		cfg = &config.Config{}
 	}
 
-	// Ввод или подтверждение параметров
 	if cfg.ArchivePath != "" {
 		fmt.Printf("Path to modpack archive [%s]: ", cfg.ArchivePath)
 	} else {
@@ -70,7 +72,7 @@ func main() {
 	}
 	if archiveInput == "" {
 		fmt.Println("Archive path is required")
-		os.Exit(1)
+		return 1
 	}
 	cfg.ArchivePath = archiveInput
 
@@ -86,7 +88,7 @@ func main() {
 	}
 	if overridesInput == "" {
 		fmt.Println("Output directory is required")
-		os.Exit(1)
+		return 1
 	}
 	cfg.OverridesDir = overridesInput
 
@@ -102,7 +104,7 @@ func main() {
 	}
 	if keyInput == "" {
 		fmt.Println("API key is required")
-		os.Exit(1)
+		return 1
 	}
 	cfg.ApiKey = keyInput
 
@@ -112,12 +114,29 @@ func main() {
 		fmt.Printf("Saved config to %s\n", configPath)
 	}
 
+	var c cache.LRUCache
+	cachePath := filepath.Join(filepath.Dir(configPath), "modloader_cache.ndjson")
+	pc, cacheErr := cache.NewPersistentLRUCache(cacheSize, cachePath)
+	if cacheErr != nil {
+		fmt.Printf("Warning: failed to init cache: %v\n", cacheErr)
+	} else {
+		c = pc
+		defer func() {
+			if err := pc.Close(); err != nil {
+				fmt.Printf("Warning: failed to save cache: %v\n", err)
+			} else {
+				fmt.Printf("Cache saved to %s\n", cachePath)
+			}
+		}()
+	}
+
 	// Запуск основной обработки
-	if err = processModpack(ctx, cfg.ArchivePath, cfg.OverridesDir, cfg.ApiKey); err != nil {
+	if err = processModpack(ctx, cfg.ArchivePath, cfg.OverridesDir, cfg.ApiKey, c); err != nil {
 		fmt.Printf("Error: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	fmt.Println("Done!")
+	return 0
 }
 
 func maskKey(key string) string {
@@ -127,7 +146,7 @@ func maskKey(key string) string {
 	return "****" + key[len(key)-4:]
 }
 
-func processModpack(ctx context.Context, archivePath, overridesDir, apiKey string) error {
+func processModpack(ctx context.Context, archivePath, overridesDir, apiKey string, c cache.LRUCache) error {
 	targetFiles := []string{"manifest.json", "modlist.html"}
 
 	readFiles, err := pkg.Unzip(archivePath, overridesDir, targetFiles)
@@ -175,7 +194,7 @@ func processModpack(ctx context.Context, archivePath, overridesDir, apiKey strin
 		fmt.Printf("Downloading %d/%d mods...\n", current, total)
 	}
 
-	if err = pkg.DownloadMods(ctx, mods, apiKey, modsDir, progressCallback, logCallback); err != nil {
+	if err = pkg.DownloadMods(ctx, mods, apiKey, modsDir, c, progressCallback, logCallback); err != nil {
 		return fmt.Errorf("failed to download mods: %w", err)
 	}
 
