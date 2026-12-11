@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"modloader/pkg/cache"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,7 +42,36 @@ type ModInfoResponse struct {
 	} `json:"data"`
 }
 
-// getDownloadURL получает прямую ссылку на скачивание файла через CurseForge API.
+const (
+	cacheKeyModInfo = "modinfo:%d"
+	cacheKeyDone    = "done:%d:%d"
+)
+
+func getModInfoCached(ctx context.Context, projectID int, apiKey string, client *http.Client, c cache.LRUCache) (*ModInfoResponse, error) {
+	if c != nil {
+		key := fmt.Sprintf(cacheKeyModInfo, projectID)
+		if raw, ok := c.Get(key); ok {
+			var info ModInfoResponse
+			if err := json.Unmarshal([]byte(raw), &info); err == nil {
+				return &info, nil
+			}
+			c.Remove(key)
+		}
+	}
+
+	info, err := getModInfo(ctx, projectID, apiKey, client)
+	if err != nil {
+		return nil, err
+	}
+
+	if c != nil {
+		if raw, err := json.Marshal(info); err == nil {
+			c.Add(fmt.Sprintf(cacheKeyModInfo, projectID), string(raw))
+		}
+	}
+	return info, nil
+}
+
 func getDownloadURL(ctx context.Context, projectID, fileID int, apiKey string, client *http.Client) (string, string, error) {
 	if err := apiLimiter.Wait(ctx); err != nil {
 		return "", "", err
@@ -97,7 +127,6 @@ func getDownloadURL(ctx context.Context, projectID, fileID int, apiKey string, c
 	return data.DownloadURL, data.FileName, nil
 }
 
-// downloadFile скачивает файл по указанному URL в заданную директорию с перезаписью.
 func downloadFile(url, destDir, fileName string, client *http.Client) error {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return err
@@ -138,10 +167,7 @@ func downloadFile(url, destDir, fileName string, client *http.Client) error {
 	return nil
 }
 
-// DownloadMods скачивает все переданные моды, проверяя разрешение на скачивание через API.
-// Если скачивание запрещено автором, мод добавляется в список для ручного скачивания.
-// В конце создаёт отчёт failed_mods.html с кликабельными ссылками.
-func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
+func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string, c cache.LRUCache,
 	progressCallback func(current, total int),
 	logCallback func(msg string)) error {
 
@@ -155,15 +181,28 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 	var failedMods []FailedMod
 	var manualMods []FailedMod
 
+	overridesDir := filepath.Dir(modsDir)
+
 	for i, mod := range mods {
 		if progressCallback != nil {
 			progressCallback(i+1, total)
 		}
 
+		doneKey := fmt.Sprintf(cacheKeyDone, mod.ProjectID, mod.FileID)
+		if c != nil {
+			if relPath, ok := c.Get(doneKey); ok {
+				fullPath := filepath.Join(overridesDir, relPath)
+				if _, statErr := os.Stat(fullPath); statErr == nil {
+					logCallback(fmt.Sprintf("Уже скачано ранее: %s", fullPath))
+					continue
+				}
+				c.Remove(doneKey)
+			}
+		}
+
 		logCallback(fmt.Sprintf("Обработка мода ProjectID=%d, FileID=%d", mod.ProjectID, mod.FileID))
 
-		// Получаем информацию о проекте
-		modInfo, err := getModInfo(ctx, mod.ProjectID, apiKey, httpClient)
+		modInfo, err := getModInfoCached(ctx, mod.ProjectID, apiKey, httpClient, c)
 		if err != nil {
 			logCallback(fmt.Sprintf("Не удалось получить информацию о проекте: %v", err))
 			failedMods = append(failedMods, FailedMod{
@@ -174,7 +213,6 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 			continue
 		}
 
-		// Проверяем флаг allowModDistribution
 		if !modInfo.Data.AllowModDistribution {
 			logCallback(fmt.Sprintf("Скачивание запрещено автором для ProjectID=%d", mod.ProjectID))
 
@@ -188,7 +226,6 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 			continue
 		}
 
-		// Если разрешено, получаем прямую ссылку и скачиваем
 		logCallback(fmt.Sprintf("Получение ссылки для мода ProjectID=%d, FileID=%d", mod.ProjectID, mod.FileID))
 		downloadURL, fileName, err := getDownloadURL(ctx, mod.ProjectID, mod.FileID, apiKey, httpClient)
 		if err != nil {
@@ -202,26 +239,29 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 			continue
 		}
 
-		// Определяем целевую директорию на основе типа мода
 		destDir := modsDir
 		switch {
 		case isShaderPack(modInfo):
-			destDir = filepath.Join(filepath.Dir(modsDir), "shaderpacks")
+			destDir = filepath.Join(overridesDir, "shaderpacks")
 		case isResourcePack(modInfo):
-			destDir = filepath.Join(filepath.Dir(modsDir), "resourcepacks")
+			destDir = filepath.Join(overridesDir, "resourcepacks")
 		default:
 			ext := strings.ToLower(filepath.Ext(fileName))
 			if ext == ".zip" {
-				destDir = filepath.Join(filepath.Dir(modsDir), "resourcepacks")
+				destDir = filepath.Join(overridesDir, "resourcepacks")
 			} else if ext == "" {
 				fileName += ".jar"
 			}
 		}
 
-		// Проверяем, существует ли уже такой файл в целевой директории
 		destPath := filepath.Join(destDir, fileName)
 		if _, statErr := os.Stat(destPath); statErr == nil {
 			logCallback(fmt.Sprintf("Файл %s уже существует, пропускаем", fileName))
+			if c != nil {
+				if rel, relErr := filepath.Rel(overridesDir, destPath); relErr == nil {
+					c.Add(doneKey, rel)
+				}
+			}
 			continue
 		}
 
@@ -235,6 +275,14 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 				Error:       err.Error(),
 			})
 			continue
+		}
+
+		if c != nil {
+			if rel, relErr := filepath.Rel(overridesDir, destPath); relErr == nil {
+				c.Add(doneKey, rel)
+			} else {
+				c.Add(doneKey, destPath)
+			}
 		}
 	}
 
@@ -288,7 +336,6 @@ func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string,
 	return nil
 }
 
-// getModInfo получает информацию о проекте (моде) с флагом allowModDistribution и slug.
 func getModInfo(ctx context.Context, projectID int, apiKey string, client *http.Client) (*ModInfoResponse, error) {
 	url := fmt.Sprintf("https://api.curseforge.com/v1/mods/%d", projectID)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)

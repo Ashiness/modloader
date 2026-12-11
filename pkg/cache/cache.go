@@ -91,7 +91,6 @@ func (c *lruCache) pushFront(node *lruNode) {
 	}
 
 	c.head = node
-
 	if c.tail == nil {
 		c.tail = node
 	}
