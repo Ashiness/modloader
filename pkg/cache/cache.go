@@ -106,8 +106,9 @@ func (c *lruCache) moveToFront(node *lruNode) {
 }
 
 func (c *lruCache) unlink(node *lruNode) {
+	prev, next := node.prev, node.next
 	if node.prev != nil {
-		node.prev.next.prev = node.next
+		next.prev = node.next
 	} else {
 		c.head = node.next
 	}
