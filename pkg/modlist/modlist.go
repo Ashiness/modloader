@@ -1,20 +1,21 @@
-package pkg
+package modlist
 
 import (
 	"bytes"
 	"fmt"
+	"modloader/pkg/manifest"
 	"strconv"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
 )
 
-func ParseModlistData(data []byte) ([]Mod, error) {
+func ParseModlistData(data []byte) ([]manifest.Mod, error) {
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-	var mods []Mod
+	var mods []manifest.Mod
 
 	doc.Find("[data-project-id][data-file-id]").Each(func(i int, s *goquery.Selection) {
 		projectIDStr, ok1 := s.Attr("data-project-id")
@@ -25,7 +26,7 @@ func ParseModlistData(data []byte) ([]Mod, error) {
 		projectID, err1 := strconv.Atoi(projectIDStr)
 		fileID, err2 := strconv.Atoi(fileIDStr)
 		if err1 == nil && err2 == nil {
-			mods = append(mods, Mod{ProjectID: projectID, FileID: fileID})
+			mods = append(mods, manifest.Mod{ProjectID: projectID, FileID: fileID})
 		}
 	})
 	if len(mods) > 0 {
@@ -72,7 +73,7 @@ func ParseModlistData(data []byte) ([]Mod, error) {
 		projectID, err1 := strconv.Atoi(projectIDStr)
 		fileID, err2 := strconv.Atoi(fileIDStr)
 		if err1 == nil && err2 == nil {
-			mods = append(mods, Mod{ProjectID: projectID, FileID: fileID})
+			mods = append(mods, manifest.Mod{ProjectID: projectID, FileID: fileID})
 		}
 	})
 

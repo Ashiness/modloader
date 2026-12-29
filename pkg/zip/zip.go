@@ -1,4 +1,4 @@
-package pkg
+package zip
 
 import (
 	"archive/zip"
