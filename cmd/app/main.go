@@ -5,8 +5,11 @@ import (
 	"context"
 	"fmt"
 	"modloader/config"
-	"modloader/pkg"
 	"modloader/pkg/cache"
+	"modloader/pkg/downloader"
+	"modloader/pkg/manifest"
+	"modloader/pkg/modlist"
+	"modloader/pkg/zip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -149,15 +152,15 @@ func maskKey(key string) string {
 func processModpack(ctx context.Context, archivePath, overridesDir, apiKey string, c cache.LRUCache) error {
 	targetFiles := []string{"manifest.json", "modlist.html"}
 
-	readFiles, err := pkg.Unzip(archivePath, overridesDir, targetFiles)
+	readFiles, err := zip.Unzip(archivePath, overridesDir, targetFiles)
 	if err != nil {
 		return fmt.Errorf("unzip failed: %w", err)
 	}
 
-	var mods []pkg.Mod
+	var mods []manifest.Mod
 	for name, data := range readFiles {
 		if filepath.Base(name) == "manifest.json" {
-			mods, err = pkg.ParseManifestData(data)
+			mods, err = manifest.ParseManifestData(data)
 			if err != nil {
 				return fmt.Errorf("failed to parse manifest.json: %w", err)
 			}
@@ -168,7 +171,7 @@ func processModpack(ctx context.Context, archivePath, overridesDir, apiKey strin
 	if mods == nil {
 		for name, data := range readFiles {
 			if filepath.Base(name) == "modlist.html" {
-				mods, err = pkg.ParseModlistData(data)
+				mods, err = modlist.ParseModlistData(data)
 				if err != nil {
 					return fmt.Errorf("failed to parse modlist.html: %w", err)
 				}
@@ -194,7 +197,7 @@ func processModpack(ctx context.Context, archivePath, overridesDir, apiKey strin
 		fmt.Printf("Downloading %d/%d mods...\n", current, total)
 	}
 
-	if err = pkg.DownloadMods(ctx, mods, apiKey, modsDir, c, progressCallback, logCallback); err != nil {
+	if err = downloader.DownloadMods(ctx, mods, apiKey, modsDir, c, progressCallback, logCallback); err != nil {
 		return fmt.Errorf("failed to download mods: %w", err)
 	}
 

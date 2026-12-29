@@ -1,4 +1,4 @@
-package pkg
+package downloader
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"modloader/pkg/cache"
+	"modloader/pkg/manifest"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -167,7 +168,7 @@ func downloadFile(url, destDir, fileName string, client *http.Client) error {
 	return nil
 }
 
-func DownloadMods(ctx context.Context, mods []Mod, apiKey, modsDir string, c cache.LRUCache,
+func DownloadMods(ctx context.Context, mods []manifest.Mod, apiKey, modsDir string, c cache.LRUCache,
 	progressCallback func(current, total int),
 	logCallback func(msg string)) error {
 
